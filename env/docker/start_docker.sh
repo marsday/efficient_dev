@@ -3,8 +3,7 @@ set -eo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-# 构建在 source 这一刻触发; build_docker.sh 解析参数后会把 -r 的结果写入
-# 全局 IMAGE_ENV(dev/rel), 这里据此决定容器名与镜像名
+# 加载构建脚本时解析参数并构建开发镜像
 source "${TOP_DIR}/docker/build_docker.sh" "$@"
 
 # -h: build_docker.sh 已输出帮助, 这里直接退出, 不建容器
@@ -12,12 +11,7 @@ if [ "${HELP_SHOWN}" = "true" ]; then
   exit 0
 fi
 
-# 发布包可能经由目录软链接启动；以真实目录创建挂载并比较复用条件。
-if [ "${IMAGE_ENV}" = "rel" ]; then
-  TOP_DIR="$(cd "${TOP_DIR}" && pwd -P)"
-fi
-
-CONTAINER="$(whoami)_grimlock_${IMAGE_ENV}"
+CONTAINER="$(whoami)_grimlock_dev"
 IMAGE="$(latest_image)"
 DEV_INSIDE="in-dev-docker"
 
@@ -93,35 +87,17 @@ main() {
     echo "[start_docker] 容器 ${container} 不存在，开始创建并启动..."
     start_container_with_user
   else
-    local current_image recreate="false"
+    local current_image
     current_image="$(docker inspect -f '{{.Config.Image}}' "${container}")"
     if [ "${current_image}" != "${image}" ]; then
-      recreate="true"
-    fi
-    if [ "${IMAGE_ENV}" = "rel" ]; then
-      local current_id expected_id current_mount
-      current_id="$(docker inspect -f '{{.Image}}' "${container}")"
-      expected_id="$(docker image inspect -f '{{.Id}}' "${image}")"
-      current_mount="$(docker inspect -f '{{range .Mounts}}{{if and (eq .Type "bind") (or (eq .Destination "/HomeInDocker") (eq .Destination "/HomeInDocker/"))}}{{.Source}}{{end}}{{end}}' "${container}")"
-      # 缺少绑定目录或旧目录已移除时也必须重建，不能继续使用旧发布包。
-      if [ -n "${current_mount}" ]; then
-        current_mount="$(cd "${current_mount}" 2>/dev/null && pwd -P)" || current_mount=""
-      fi
-      if [ "${current_id}" != "${expected_id}" ] || [ "${current_mount}" != "${TOP_DIR}" ]; then
-        recreate="true"
-      fi
-    fi
-    if [ "${recreate}" = "true" ]; then
-      echo "[start_docker] 容器 ${container} 的镜像或发布包挂载与当前要求不一致，重建容器..."
+      echo "[start_docker] 容器 ${container} 的镜像与 ${image} 不一致，重建容器..."
       docker rm -f "${container}"
       start_container_with_user
+    elif [ -z "$(docker ps -q -f "name=^/${container}$")" ]; then
+      echo "[start_docker] 容器 ${container} 已存在但未运行，开始启动..."
+      docker start "${container}"
     else
-      if [ -z "$(docker ps -q -f "name=^/${container}$")" ]; then
-        echo "[start_docker] 容器 ${container} 已存在但未运行，开始启动..."
-        docker start "${container}"
-      else
-        echo "[start_docker] 容器 ${container} 已在运行。"
-      fi
+      echo "[start_docker] 容器 ${container} 已在运行。"
     fi
   fi
 
