@@ -1,0 +1,34 @@
+# 日常开发和网络诊断
+wget
+vim-tiny
+less
+iputils-ping
+net-tools
+sudo
+python3-pip
+python3-venv
+tcpdump
+
+# 编译工具和头文件
+build-essential
+autoconf
+libtool
+automake
+cmake
+ninja-build
+ccache
+ros-dev-tools
+libopencv-dev
+
+
+# 调试和性能分析
+gdb
+gdbserver
+valgrind
+kcachegrind
+perf-tools-unstable
+linux-tools-generic
+strace
+ltrace
+htop
+iotop

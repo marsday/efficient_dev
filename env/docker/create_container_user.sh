@@ -72,16 +72,16 @@ _setup_user_home() {
   # 将 ROS2 环境 source 追加到用户 .bashrc（幂等，避免重复添加）
   local bashrc="${user_home}/.bashrc"
   touch "${bashrc}"
-  if ! grep -q 'source /opt/ros/jazzy/setup.bash' "${bashrc}"; then
-    echo 'source /opt/ros/jazzy/setup.bash' >> "${bashrc}"
+  if ! grep -Fxq 'source /opt/ros/humble/setup.bash' "${bashrc}"; then
+    echo 'source /opt/ros/humble/setup.bash' >> "${bashrc}"
   fi
 
 #  if ! grep -q 'source /HomeInDocker/install/setup.bash' "${bashrc}"; then
 #    echo 'source /HomeInDocker/install/setup.bash' >> "${bashrc}"
 #  fi
 
-  # 归属改到目标用户
-  chown -R "${uid}:${gid}" "${user_home}"/.* 2>/dev/null || true
+  # Jammy 的 Bash 会将 .* 展开到上级目录，只调整本次写入的文件。
+  chown "${uid}:${gid}" "${bashrc}"
 }
 
 _grant_extra_groups() {

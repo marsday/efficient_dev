@@ -11,8 +11,9 @@ if [ "${HELP_SHOWN}" = "true" ]; then
   exit 0
 fi
 
-CONTAINER="$(whoami)_grimlock_dev"
-IMAGE="$(latest_image)"
+# 各版本使用独立容器，保留已有的开发环境。
+CONTAINER="$(whoami)_grimlock_dev_${IMAGE_VERSION}"
+IMAGE="${IMAGE_BASE}:${IMAGE_VERSION}"
 DEV_INSIDE="in-dev-docker"
 
 # 采集当前用户/组信息，输出 "user uid group gid"
@@ -87,12 +88,13 @@ main() {
     echo "[start_docker] 容器 ${container} 不存在，开始创建并启动..."
     start_container_with_user
   else
-    local current_image
-    current_image="$(docker inspect -f '{{.Config.Image}}' "${container}")"
-    if [ "${current_image}" != "${image}" ]; then
-      echo "[start_docker] 容器 ${container} 的镜像与 ${image} 不一致，重建容器..."
-      docker rm -f "${container}"
-      start_container_with_user
+    local current_id expected_id
+    current_id="$(docker inspect -f '{{.Image}}' "${container}")"
+    expected_id="$(docker image inspect -f '{{.Id}}' "${image}")"
+    if [ "${current_id}" != "${expected_id}" ]; then
+      echo "[start_docker] ${image} 已更新，保留旧容器 ${container}。请先将其改名再重新运行，例如：" >&2
+      echo "docker rename ${container} ${container}_backup" >&2
+      return 1
     elif [ -z "$(docker ps -q -f "name=^/${container}$")" ]; then
       echo "[start_docker] 容器 ${container} 已存在但未运行，开始启动..."
       docker start "${container}"
