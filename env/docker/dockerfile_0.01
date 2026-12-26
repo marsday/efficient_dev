@@ -1,0 +1,69 @@
+#作为ROS2开发和运行的base环境共通部分,会分别进一步升级
+ARG BASE_IMAGE=ubuntu:24.04
+FROM ${BASE_IMAGE}
+
+# 是否使用国内镜像源构建: true=国内源(清华 TUNA), false=官方源(翻墙环境)
+ARG USE_CN_MIRROR=false
+
+WORKDIR /HomeInDocker
+
+CMD ["bash"]
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# ===== 国内环境(USE_CN_MIRROR=true)时, 切换 Ubuntu apt 源为国内镜像 =====
+# 注意: 只替换主机名, 保留 http:// 协议。
+# 基础镜像 ubuntu:24.04 未预装 ca-certificates, 此时若改用 https 会因证书缺失导致 apt 失败。
+# arm64 走 ubuntu-ports, amd64 走 ubuntu, 两种都替换以兼容不同架构。
+#
+# 这是全链唯一的国内源切换点: 0.02/0.03/发布链各层不再重复切换, 直接继承本层结果。
+# 因此换用或取消 -c 时必须整链重建(先删掉该链已有的各版本镜像), 否则后续层仍是旧源。
+RUN if [ "${USE_CN_MIRROR}" = "true" ]; then \
+        sed -i \
+            -e 's|//ports.ubuntu.com/ubuntu-ports|//mirrors.tuna.tsinghua.edu.cn/ubuntu-ports|g' \
+            -e 's|//archive.ubuntu.com/ubuntu|//mirrors.tuna.tsinghua.edu.cn/ubuntu|g' \
+            -e 's|//security.ubuntu.com/ubuntu|//mirrors.tuna.tsinghua.edu.cn/ubuntu|g' \
+            /etc/apt/sources.list.d/ubuntu.sources; \
+    fi
+
+# ===== ROS2安装前提=====
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    software-properties-common \
+    ca-certificates \
+    locales \
+    && locale-gen en_US en_US.UTF-8 \
+    && update-locale LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 \
+    && rm -rf /var/lib/apt/lists/*
+
+# ===== 国内环境时, 把 pip 源切换为国内镜像（清华 TUNA） =====
+# 写全局配置 /etc/pip.conf，构建期和容器内后续交互式 pip install 都会走该镜像
+RUN if [ "${USE_CN_MIRROR}" = "true" ]; then \
+        printf '[global]\nindex-url = https://pypi.tuna.tsinghua.edu.cn/simple\n' > /etc/pip.conf; \
+    fi
+
+ENV LANG=en_US.UTF-8 \
+    LC_ALL=en_US.UTF-8
+
+# 启用 universe 仓库
+RUN add-apt-repository universe
+
+# 添加 ROS2 apt 仓库（Jazzy）
+# 国内环境用清华 TUNA 镜像; 默认用官方源（翻墙环境）
+# 国内源走 https, 此处 ca-certificates 已在上面装好, 可安全使用
+RUN if [ "${USE_CN_MIRROR}" = "true" ]; then \
+        ROS_KEY_URL="https://mirrors.tuna.tsinghua.edu.cn/rosdistro/ros.key"; \
+        ROS_REPO_URL="https://mirrors.tuna.tsinghua.edu.cn/ros2/ubuntu"; \
+    else \
+        ROS_KEY_URL="https://raw.githubusercontent.com/ros/rosdistro/master/ros.key"; \
+        ROS_REPO_URL="http://packages.ros.org/ros2/ubuntu"; \
+    fi \
+    && curl -sSL "${ROS_KEY_URL}" -o /usr/share/keyrings/ros-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] ${ROS_REPO_URL} $(. /etc/os-release && echo $UBUNTU_CODENAME) main" > /etc/apt/sources.list.d/ros2.list
+
+# 安装 ros-jazzy-base（ros-base）
+RUN apt-get update && apt-get install -y ros-jazzy-ros-base \
+    && rm -rf /var/lib/apt/lists/*
+
+# 交互式 shell 自动 source ROS2 环境
+RUN echo "source /opt/ros/jazzy/setup.bash" >> /root/.bashrc

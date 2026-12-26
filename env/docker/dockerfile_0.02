@@ -1,0 +1,63 @@
+ARG PARENT_IMAGE=grimlock_ros2_dev:0.01
+FROM ${PARENT_IMAGE}
+
+# 是否使用国内镜像源构建: true=国内源, false=官方源(翻墙环境)
+# 由 build_docker.sh 通过 --build-arg 传入, 需与父镜像 0.01 保持一致
+ARG USE_CN_MIRROR=false
+
+# 安装 ros-jazzy-desktop-full
+RUN apt-get update && apt-get install -y ros-jazzy-desktop-full \
+    && rm -rf /var/lib/apt/lists/*
+
+# 交互式 shell 自动 source ROS2 环境
+RUN echo "source /opt/ros/jazzy/setup.bash" >> /root/.bashrc
+
+# ===== 最核心的运行时系统库（所有场景都需要的） =====
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    # 基础工具（运行时也需要的）
+    wget \
+    vim-tiny \
+    less \
+    iputils-ping \
+    net-tools \
+    sudo \
+    python3-pip \
+    tcpdump \
+    && rm -rf /var/lib/apt/lists/*
+
+# ===== 1. 编译工具 =====
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    autoconf \
+    libtool \
+    automake \
+    cmake \
+    ninja-build \
+    ccache \
+    python3-pip \
+    ros-dev-tools \
+    && rm -rf /var/lib/apt/lists/*
+
+# ===== 2. 调试和性能分析工具 =====
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gdb \
+    gdbserver \
+    valgrind \
+    kcachegrind \
+    perf-tools-unstable \
+    linux-tools-generic \
+    strace \
+    ltrace \
+    htop \
+    iotop \
+    iftop \
+    libopencv-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+
+# ===== 4. Python 开发库 =====
+# Ubuntu 24.04 系统 Python 受 PEP 668 保护，容器内需加 --break-system-packages 才能装到系统 Python
+RUN pip3 install --break-system-packages --no-cache-dir \
+    numpy \
+    mypy
+
