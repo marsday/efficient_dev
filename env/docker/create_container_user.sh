@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ============================ 容器内侧入口 ============================
 # 宿主机建好容器后以 root 触发:
-#   docker exec -u root <容器> bash /HomeInDocker/docker/create_container_user.sh
+#   docker exec -u root <容器> bash /HomeInDocker/env/docker/create_container_user.sh
 set -eo pipefail
 # SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # TOP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"

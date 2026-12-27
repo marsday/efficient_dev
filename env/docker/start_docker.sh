@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 set -eo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TOP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+TOP_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
 
 # 加载构建脚本时解析参数并构建开发镜像
-source "${TOP_DIR}/docker/build_docker.sh" "$@"
+source "${SCRIPT_DIR}/build_docker.sh" "$@"
 
 # -h: build_docker.sh 已输出帮助, 这里直接退出, 不建容器
 if [ "${HELP_SHOWN}" = "true" ]; then
   exit 0
 fi
 
-# 各版本使用独立容器，保留已有的开发环境。
-CONTAINER="$(whoami)_grimlock_dev_${IMAGE_VERSION}"
+# 工作区容器使用独立的名称，保留旧版仅挂载 env/ 的开发容器。
+CONTAINER="$(whoami)_grimlock_dev_${IMAGE_VERSION}_ws"
 IMAGE="${IMAGE_BASE}:${IMAGE_VERSION}"
 DEV_INSIDE="in-dev-docker"
 
@@ -68,7 +68,7 @@ start_container_with_user() {
   # 2. 容器启动后，以 root 触发容器内用户创建脚本（非 root 才需要）
   if [[ "${user}" != "root" ]]; then
     docker exec -u root "${container}" \
-      bash /HomeInDocker/docker/create_container_user.sh
+      bash /HomeInDocker/env/docker/create_container_user.sh
   fi
 }
 
@@ -88,7 +88,12 @@ main() {
     echo "[start_docker] 容器 ${container} 不存在，开始创建并启动..."
     start_container_with_user
   else
-    local current_id expected_id
+    local current_id expected_id mounted_dir
+    mounted_dir="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/HomeInDocker"}}{{.Source}}{{end}}{{end}}' "${container}")"
+    if [ "${mounted_dir}" != "${TOP_DIR}" ]; then
+      echo "[start_docker] ${container} 挂载的是 ${mounted_dir}，当前仓库为 ${TOP_DIR}。请先给旧容器改名。" >&2
+      return 1
+    fi
     current_id="$(docker inspect -f '{{.Image}}' "${container}")"
     expected_id="$(docker image inspect -f '{{.Id}}' "${image}")"
     if [ "${current_id}" != "${expected_id}" ]; then
@@ -103,7 +108,7 @@ main() {
     fi
   fi
 
-# 不进入容器, 创建完容器直接退出 GRIMLOCK_NO_ENTER=true ./docker/start_docker.sh
+  # 只启动容器时使用 GRIMLOCK_NO_ENTER=true ./env/docker/start_docker.sh
   if [ "${GRIMLOCK_NO_ENTER:-false}" != "true" ]; then
     enter_container_as_user
   fi
