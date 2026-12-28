@@ -3,6 +3,11 @@ set -eo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 status=0
-src/grimlock_publisher/scripts/kill.sh || status=1
-src/grimlock_subscriber/scripts/kill.sh || status=1
+for script in src/*/scripts/kill.sh; do
+    [[ -f "$script" ]] || continue
+    if ! bash "$script"; then
+        echo "[kill] $script 执行失败" >&2
+        status=1
+    fi
+done
 exit "$status"

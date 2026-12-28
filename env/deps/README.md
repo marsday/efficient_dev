@@ -37,18 +37,20 @@ command -v python3                         # /usr/bin/python3
 
 镜像目前只创建公共环境。需要其他版本的包可以另建独立 venv，并在各自的终端中激活。独立 venv 不会自动继承公共 venv 的第三方库。
 
-在自动化脚本中，先加载 ROS 2，再为每个进程指定对应的解释器。下面用公共环境演示，无需激活即可运行。
+`grimlock_subscriber` 的 `scripts/build.sh` 和 `scripts/run.sh` 会分别激活该包的环境。根脚本为每个包启动独立的 Bash 进程，因此包脚本退出后无需在当前终端执行 `deactivate`。下面可以在容器内检查订阅者使用的环境。
 
 ```bash
-source /opt/ros/humble/setup.bash
-/opt/grimlock/.venv/bin/python -c 'import rclpy, numpy; print(numpy.__version__)'
+(
+    set -e
+    source /opt/ros/humble/setup.bash
+    venv="${GRIMLOCK_SUBSCRIBER_VENV:-/opt/grimlock/.venv}"
+    source "$venv/bin/activate"
+    echo "$VIRTUAL_ENV"
+    python -c 'import sys, rclpy, numpy; print(sys.executable, numpy.__file__)'
+)
 ```
 
-如果 Python 入口脚本首行固定为 `#!/usr/bin/python3`，激活 venv 后直接执行它仍会调用系统 Python。对于 `ament_python` 包，可在已准备好依赖的 ROS 2 工作区根目录，用目标解释器运行 `colcon`，将 `my_package` 替换为实际包名。
-
-```bash
-/opt/grimlock/.venv/bin/python /usr/bin/colcon build --packages-select my_package
-```
+`/usr/bin/colcon` 的首行指定了系统 Python，直接执行它会沿用该解释器。订阅者激活环境后用 `python /usr/bin/colcon build ...` 构建，运行时用 `python` 执行已安装的节点入口。两处的 `python` 都由激活后的 `PATH` 解析。若使用独立环境，在构建和启动前设置 `GRIMLOCK_SUBSCRIBER_VENV`，并确保该环境能访问系统的 ROS 2 和 colcon 依赖。
 
 ## 原生部署
 
