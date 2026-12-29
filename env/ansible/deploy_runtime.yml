@@ -1,0 +1,208 @@
+---
+# moss550w 运行环境部署
+#
+# 只把仓库里已经构建好的产物搬到目标机并补齐依赖，不在目标机上编译。
+# 编译仍然在开发机/容器里做，这里只解决"换台机器也能跑"。
+#
+# 重复部署直接覆盖同一份目录：install 用 rsync --delete 同步，scripts 用 copy
+# 覆盖，.venv 已存在就沿用。不保留历史副本。
+
+# ============================================================
+# Play 1：系统包
+#   只处理 env/deps/apt_0.02.txt 这一层（可变部分）。
+#   ROS 2、apt 源、pip 源、locale 属于目标机的基础环境，按约定已经装好，这里不重复做。
+#   需要 root：用 --ask-become-pass，或者以 root 会话运行
+# ============================================================
+- name: 系统包（env/deps/apt_0.02.txt）
+  hosts: mos_runtime
+  become: true
+  gather_facts: true
+  tags: [system]
+
+  tasks:
+    - name: 检查目标机是否已装 ROS 2
+      ansible.builtin.stat:
+        path: "/opt/ros/{{ ros_distro }}/setup.bash"
+      register: ros_setup
+
+    - name: 缺少 ROS 2 时提前停下并说明原因
+      ansible.builtin.assert:
+        that: ros_setup.stat.exists
+        fail_msg: >-
+          目标机没有 /opt/ros/{{ ros_distro }}/setup.bash。
+          按约定目标机应预先装好 ROS 2（和当前这台宿主一样），
+          请先完成基础环境，再跑这个 playbook。
+        success_msg: "已找到 /opt/ros/{{ ros_distro }}"
+
+    # apt_0.02.txt 里的 ros-dev-tools 来自 ROS 源；目标机既已装好 ROS，源也就在了。
+    - name: 读取 apt 清单
+      ansible.builtin.set_fact:
+        moss550w_apt_packages: >-
+          {{ lookup('file', apt_list).splitlines()
+             | map('trim')
+             | reject('match', '^#')
+             | reject('equalto', '')
+             | list }}
+
+    - name: 安装 apt 清单里的包（{{ moss550w_apt_packages | length }} 个）
+      ansible.builtin.apt:
+        name: "{{ moss550w_apt_packages }}"
+        state: present
+        update_cache: true
+
+# ============================================================
+# Play 2：运行环境
+#   install / scripts / .venv 都放在 {{ mos_home }} 这一层
+#   不需要 root
+# ============================================================
+- name: 运行环境（install + scripts + venv）
+  hosts: mos_runtime
+  become: false
+  gather_facts: true
+  tags: [runtime]
+
+  tasks:
+    - name: 看目标目录现状
+      ansible.builtin.stat:
+        path: "{{ mos_home }}"
+      register: mos_stat
+
+    # 上一次如果用 root 会话部署过，这个目录会整体归 root，
+    # 普通账户连 log 都写不进去。这里只在属主不对时交还一次。
+    - name: 把目标目录交还给目标账户
+      ansible.builtin.file:
+        path: "{{ mos_home }}"
+        state: directory
+        owner: "{{ mos_owner }}"
+        group: "{{ mos_owner }}"
+        recurse: true
+      when:
+        - mos_stat.stat.exists
+        - mos_stat.stat.pw_name is defined
+        - mos_stat.stat.pw_name != mos_owner
+
+    - name: 确认源 install 目录已经构建
+      ansible.builtin.stat:
+        path: "{{ repo_root }}/install/setup.bash"
+      register: source_install
+      failed_when: not source_install.stat.exists
+
+    # 覆盖 .so 时如果节点还在跑，会出现新旧库混用。
+    - name: 看当前部署有没有启动脚本
+      ansible.builtin.stat:
+        path: "{{ mos_home }}/scripts/kill.sh"
+      register: current_kill
+
+    - name: 停掉当前部署还在跑的节点
+      ansible.builtin.command:
+        cmd: "{{ mos_home }}/scripts/kill.sh"
+        chdir: "{{ mos_home }}"
+      when: current_kill.stat.exists
+      changed_when: false
+      failed_when: false
+
+    # ===== 部署这一份 =====
+    - name: 创建目录结构
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ mos_owner }}"
+        group: "{{ mos_owner }}"
+        mode: "0755"
+      loop:
+        - "{{ mos_home }}"
+        - "{{ mos_home }}/scripts"
+        - "{{ mos_home }}/scripts/lib"
+        - "{{ mos_home }}/log/nodes"
+
+    # --system-site-packages 与镜像里的建法一致，让 venv 能看见 apt 装的 rclpy 等。
+    - name: 创建 venv
+      ansible.builtin.command:
+        cmd: /usr/bin/python3 -m venv --system-site-packages {{ venv_dir }}
+        creates: "{{ venv_dir }}/bin/python"
+
+    # pip 模块会解析 requirements 逐包比对，已经满足的不会重装，
+    # 清单版本变了才会真正安装，比 command 更适合反复部署。
+    - name: 安装 venv 依赖（{{ venv_requirements | basename }}）
+      ansible.builtin.pip:
+        requirements: "{{ venv_requirements }}"
+        executable: "{{ venv_dir }}/bin/pip"
+
+    # rsync 而不是 copy：只传差异，并且用 --delete 清掉目标机上已经不存在的旧包，
+    # 避免换包名之后 install 里残留一堆没人用的目录。
+    - name: 同步 install 产物
+      ansible.builtin.command:
+        cmd: >
+          rsync -a --delete --itemize-changes
+          --chown={{ mos_owner }}:{{ mos_owner }}
+          {{ repo_root }}/install/ {{ mos_home }}/install/
+      register: rsync_install
+      changed_when: rsync_install.stdout != ''
+
+    - name: 部署启动与停止脚本
+      ansible.builtin.copy:
+        src: "{{ repo_root }}/scripts/{{ item }}"
+        dest: "{{ mos_home }}/scripts/{{ item }}"
+        mode: "0755"
+        owner: "{{ mos_owner }}"
+        group: "{{ mos_owner }}"
+      loop:
+        - run.sh
+        - kill.sh
+
+    # 工作区层级与仓库一致（scripts/lib 往上是根），所以 node.sh 不需要改路径。
+    - name: 部署脚本依赖的库
+      ansible.builtin.copy:
+        src: "{{ repo_root }}/scripts/lib/{{ item }}"
+        dest: "{{ mos_home }}/scripts/lib/{{ item }}"
+        mode: "0644"
+        owner: "{{ mos_owner }}"
+        group: "{{ mos_owner }}"
+      loop:
+        - node.sh
+        - venv.sh
+
+    # 产物是在 /opt/moss550w/.venv 那个镜像里构建的，四处残留了容器路径：
+    # local_setup.* 里的 _colcon_python_executable，以及 subscriber 脚本的 shebang。
+    - name: 找出 install 里残留的容器 venv 路径
+      ansible.builtin.command:
+        cmd: grep -rl -- /opt/moss550w/.venv {{ mos_home }}/install
+      register: legacy_venv_paths
+      changed_when: false
+      failed_when: false
+
+    - name: 改写成目标机的 venv 路径
+      ansible.builtin.replace:
+        path: "{{ item }}"
+        regexp: '/opt/moss550w/\.venv'
+        replace: "{{ venv_dir }}"
+      loop: "{{ legacy_venv_paths.stdout_lines }}"
+
+    # 家目录直接从 ansible_env 取，不按 mos_home 的层级反推
+    - name: 让交互 shell 自动 source ROS 2
+      ansible.builtin.lineinfile:
+        path: "{{ ansible_env.HOME }}/.bashrc"
+        line: "source /opt/ros/{{ ros_distro }}/setup.bash"
+        state: present
+
+    - name: 核对 venv 里的依赖
+      ansible.builtin.command:
+        cmd: "{{ venv_dir }}/bin/python -c 'import numpy, mypy.version; print(numpy.__version__, mypy.version.__version__)'"
+      register: venv_check
+      changed_when: false
+
+    - name: 列出 install 里的启动入口
+      ansible.builtin.command:
+        cmd: find {{ mos_home }}/install -path '*/lib/*/*' -type f -perm -u+x
+      register: entry_list
+      changed_when: false
+
+    - name: 部署摘要
+      ansible.builtin.debug:
+        msg:
+          - "当前部署 : {{ mos_home }}（属主 {{ mos_owner }}）"
+          - "venv     : {{ venv_dir }}  numpy/mypy = {{ venv_check.stdout }}"
+          - "启动入口 : {{ entry_list.stdout_lines | length }} 个"
+          - "{{ entry_list.stdout_lines | join('\n') }}"
+          - "启动 {{ mos_home }}/scripts/run.sh，停止 {{ mos_home }}/scripts/kill.sh"
+          - "重复部署会原地覆盖这一份，不保留历史副本"

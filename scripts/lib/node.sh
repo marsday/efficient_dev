@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 每个包管理一个节点。PID 和锁按用户、工作区隔离，日志留在工作区。
 workspace=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
-state_dir="$HOME/.ros/grimlock/$(printf '%s' "$workspace" | cksum | cut -d' ' -f1)"
+state_dir="$HOME/.ros/moss550w/$(printf '%s' "$workspace" | cksum | cut -d' ' -f1)"
 
 lock_node() {
     mkdir -p "$state_dir"

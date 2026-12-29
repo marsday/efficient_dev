@@ -12,7 +12,7 @@ if [ "${HELP_SHOWN}" = "true" ]; then
 fi
 
 # 工作区容器使用独立的名称，保留旧版仅挂载 env/ 的开发容器。
-CONTAINER="$(whoami)_grimlock_dev_${IMAGE_VERSION}_ws"
+CONTAINER="$(whoami)_moss550w_dev_${IMAGE_VERSION}"
 IMAGE="${IMAGE_BASE}:${IMAGE_VERSION}"
 DEV_INSIDE="in-dev-docker"
 
@@ -54,7 +54,7 @@ start_container_with_user() {
     -e DOCKER_GRP="${group}" \
     -e DOCKER_GRP_ID="${gid}" \
     -e DISPLAY="${display}" \
-    --network "${GRIMLOCK_NETWORK:-host}" \
+    --network "${MOS550W_NETWORK:-host}" \
     --shm-size=512m \
     -e ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-0}" \
     "${gui_args[@]}" \
@@ -70,6 +70,11 @@ start_container_with_user() {
     docker exec -u root "${container}" \
       bash /HomeInDocker/env/docker/create_container_user.sh
   fi
+
+  # 3. 去掉只在构建期有用的依赖清单。
+  #    清单留在镜像里是给后续 dockerfile_0.0x 对照上一版用的，运行时不看它；
+  #    容器第一次启动后清掉，之后每次进来 /opt/moss550w 下只有 .venv。
+  docker exec -u root "${container}" rm -rf /opt/moss550w/deps
 }
 
 # 以映射用户登录容器
@@ -88,19 +93,26 @@ main() {
     echo "[start_docker] 容器 ${container} 不存在，开始创建并启动..."
     start_container_with_user
   else
-    local current_id expected_id mounted_dir
+    local mounted_dir image_born container_born image_ts container_ts
     mounted_dir="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/HomeInDocker"}}{{.Source}}{{end}}{{end}}' "${container}")"
     if [ "${mounted_dir}" != "${TOP_DIR}" ]; then
       echo "[start_docker] ${container} 挂载的是 ${mounted_dir}，当前仓库为 ${TOP_DIR}。请先给旧容器改名。" >&2
       return 1
     fi
-    current_id="$(docker inspect -f '{{.Image}}' "${container}")"
-    expected_id="$(docker image inspect -f '{{.Id}}' "${image}")"
-    if [ "${current_id}" != "${expected_id}" ]; then
-      echo "[start_docker] ${image} 已更新，保留旧容器 ${container}。请先将其改名再重新运行，例如：" >&2
-      echo "docker rename ${container} ${container}_backup" >&2
-      return 1
-    elif [ -z "$(docker ps -q -f "name=^/${container}$")" ]; then
+
+    # 不能拿镜像 ID 比较：Docker 29 起默认的 containerd 存储下，
+    # 镜像的 .Id 是清单哈希，容器记录的 .Image 是配置哈希，同一份镜像也永远不相等。
+    # 改比创建时间：镜像在容器之后重建过才提示；缓存全命中的重建时间不变，不会误报。
+    image_born="$(docker image inspect -f '{{.Created}}' "${image}")"
+    container_born="$(docker inspect -f '{{.Created}}' "${container}")"
+    if image_ts=$(date -d "${image_born}" +%s 2>/dev/null) &&
+       container_ts=$(date -d "${container_born}" +%s 2>/dev/null) &&
+       (( image_ts > container_ts )); then
+      echo "[start_docker] ${image} 比容器新，容器里还是旧环境，本次照常进入。" >&2
+      echo "[start_docker] 需要更新时执行：docker rm -f ${container}" >&2
+    fi
+
+    if [ -z "$(docker ps -q -f "name=^/${container}$")" ]; then
       echo "[start_docker] 容器 ${container} 已存在但未运行，开始启动..."
       docker start "${container}"
     else
@@ -108,8 +120,8 @@ main() {
     fi
   fi
 
-  # 只启动容器时使用 GRIMLOCK_NO_ENTER=true ./env/docker/start_docker.sh
-  if [ "${GRIMLOCK_NO_ENTER:-false}" != "true" ]; then
+  # 只启动容器时使用 MOS550W_NO_ENTER=true ./env/docker/start_docker.sh
+  if [ "${MOS550W_NO_ENTER:-false}" != "true" ]; then
     enter_container_as_user
   fi
 }

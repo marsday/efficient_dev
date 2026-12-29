@@ -1,16 +1,23 @@
-ARG PARENT_IMAGE=grimlock_ros2_dev:0.01
+ARG PARENT_IMAGE=moss550w_ros2_dev:0.01
 FROM ${PARENT_IMAGE}
 
 # 安装 0.02 的系统依赖，忽略清单中的注释和空行。
-COPY deps/apt_0.02.txt /opt/grimlock/deps/
+# 清单副本有意留在镜像里：后续 dockerfile_0.0x 想对照上一版装了哪些包时，
+# 能直接从父镜像读到，不必回头翻仓库里某个历史版本。
+# 运行时不需要它，由 env/docker/start_docker.sh 在容器第一次启动后清掉 /opt/moss550w/deps。
+COPY deps/apt_0.02.txt /opt/moss550w/deps/
 RUN apt-get update \
-    && sed 's/#.*//' /opt/grimlock/deps/apt_0.02.txt | xargs -r apt-get install -y --no-install-recommends -- \
+    && sed 's/#.*//' /opt/moss550w/deps/apt_0.02.txt | xargs -r apt-get install -y --no-install-recommends -- \
     && rm -rf /var/lib/apt/lists/*
 
 # 仅在构建时创建公共虚拟环境，运行时由各包按需选择解释器。
-ARG VENV_DIR=/opt/grimlock/.venv
+ARG VENV_DIR=/opt/moss550w/.venv
 RUN /usr/bin/python3 -m venv --system-site-packages "${VENV_DIR}"
 
-COPY deps/venv_0.02.txt /opt/grimlock/deps/
+COPY deps/venv_0.02.txt /opt/moss550w/deps/
 RUN "${VENV_DIR}/bin/python" -m pip install --no-cache-dir \
-    -r /opt/grimlock/deps/venv_0.02.txt
+    -r /opt/moss550w/deps/venv_0.02.txt
+
+# 上面的目录、清单和 venv 都由 root 创建。这里显式放开读权限，
+# 让以宿主机账号进入容器的人也能读、能执行，不依赖构建时的 umask。
+RUN chmod -R a+rX /opt/moss550w

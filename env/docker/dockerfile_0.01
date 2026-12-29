@@ -16,15 +16,6 @@ ENV DEBIAN_FRONTEND=noninteractive
 # 基础镜像 ubuntu:22.04 未预装 ca-certificates, 此时若改用 https 会因证书缺失导致 apt 失败。
 # arm64 走 ubuntu-ports, amd64 走 ubuntu, 两种都替换以兼容不同架构。
 #
-# 后续镜像继承本层的源配置。
-# 因此换用或取消 -c 时必须整链重建(先删掉该链已有的各版本镜像), 否则后续层仍是旧源。
-RUN if [ "${USE_CN_MIRROR}" = "true" ]; then \
-        sed -i \
-            -e 's|//ports.ubuntu.com/ubuntu-ports|//mirrors.tuna.tsinghua.edu.cn/ubuntu-ports|g' \
-            -e 's|//archive.ubuntu.com/ubuntu|//mirrors.tuna.tsinghua.edu.cn/ubuntu|g' \
-            -e 's|//security.ubuntu.com/ubuntu|//mirrors.tuna.tsinghua.edu.cn/ubuntu|g' \
-            /etc/apt/sources.list; \
-    fi
 
 # ===== ROS2安装前提=====
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -32,9 +23,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     software-properties-common \
     ca-certificates \
     locales \
-    && locale-gen en_US en_US.UTF-8 \
-    && update-locale LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 \
+    && locale-gen en_US.UTF-8 \
     && rm -rf /var/lib/apt/lists/*
+
+# 后续镜像继承本层的源配置。
+# 因此换用或取消 -c 时必须整链重建(先删掉该链已有的各版本镜像), 否则后续层仍是旧源。
+RUN if [ "${USE_CN_MIRROR}" = "true" ]; then \
+        sed -i \
+            -e 's|http://ports.ubuntu.com/ubuntu-ports|https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports|g' \
+            -e 's|http://archive.ubuntu.com/ubuntu|https://mirrors.tuna.tsinghua.edu.cn/ubuntu|g' \
+            -e 's|http://security.ubuntu.com/ubuntu|https://mirrors.tuna.tsinghua.edu.cn/ubuntu|g' \
+            /etc/apt/sources.list; \
+    fi
 
 # ===== 国内环境时, 把 pip 源切换为国内镜像（清华 TUNA） =====
 # 写全局配置 /etc/pip.conf，构建期和容器内后续交互式 pip install 都会走该镜像

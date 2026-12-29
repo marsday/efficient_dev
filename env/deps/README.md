@@ -1,11 +1,11 @@
-# Grimlock 开发环境依赖
+# moss550w 开发环境依赖
 
-`dockerfile_0.01` 提供 Ubuntu 22.04、系统 Python 3.10 和 ROS 2 Humble。`dockerfile_0.02` 读取以下清单并创建公共虚拟环境 `/opt/grimlock/.venv`。**进入容器时默认使用系统 `python3`，公共环境按需激活。**
+`dockerfile_0.01` 提供 Ubuntu 22.04、系统 Python 3.10 和 ROS 2 Humble。`dockerfile_0.02` 读取以下清单并创建公共虚拟环境 `/opt/moss550w/.venv`。**进入容器时默认使用系统 `python3`，公共环境按需激活。**
 
 | 清单 | 安装位置 | 维护方式 |
 | --- | --- | --- |
 | [apt_0.02.txt](apt_0.02.txt) | 容器系统 | 每行一个 apt 包名，支持空行和 `#` 注释 |
-| [venv_0.02.txt](venv_0.02.txt) | `/opt/grimlock/.venv` | 使用 pip requirements 格式，当前包含 NumPy 和 mypy |
+| [venv_0.02.txt](venv_0.02.txt) | `/opt/moss550w/.venv` | 使用 pip requirements 格式，当前包含 NumPy 和 mypy |
 
 ## 构建和更新
 
@@ -15,7 +15,7 @@
 bash env/docker/start_docker.sh -c
 ```
 
-脚本复用已有的 `0.01`，沿用它的源配置。Docker 根据清单变化重建 `0.02` 的相关层。如果同名容器仍使用旧镜像，脚本会提示先给旧容器改名。保留所需数据后按提示操作，再运行启动脚本。
+脚本复用已有的 `0.01`，沿用它的源配置。Docker 根据清单变化重建 `0.02` 的相关层。已有的同名容器如果挂载的不是当前仓库，脚本会要求先给它改名；如果镜像是容器创建之后重建的，脚本会提示用 `docker rm -f <容器名>` 重建容器再进入。
 
 ## 在当前终端切换环境
 
@@ -23,8 +23,8 @@ bash env/docker/start_docker.sh -c
 
 ```bash
 command -v python3                         # /usr/bin/python3
-source /opt/grimlock/.venv/bin/activate
-command -v python3                         # /opt/grimlock/.venv/bin/python3
+source /opt/moss550w/.venv/bin/activate
+command -v python3                         # /opt/moss550w/.venv/bin/python3
 python -c 'import rclpy, numpy; print(numpy.__file__)'
 python -m mypy --version
 deactivate
@@ -37,20 +37,20 @@ command -v python3                         # /usr/bin/python3
 
 镜像目前只创建公共环境。需要其他版本的包可以另建独立 venv，并在各自的终端中激活。独立 venv 不会自动继承公共 venv 的第三方库。
 
-`grimlock_subscriber` 的 `scripts/build.sh` 和 `scripts/run.sh` 会分别激活该包的环境。根脚本为每个包启动独立的 Bash 进程，因此包脚本退出后无需在当前终端执行 `deactivate`。下面可以在容器内检查订阅者使用的环境。
+`mos550_subscriber` 的 `scripts/build.sh` 会激活该包的环境；`scripts/run.sh` 不激活，直接指定 `$venv/bin/python` 运行节点入口。根脚本为每个包启动独立的 Bash 进程，因此包脚本退出后无需在当前终端执行 `deactivate`。下面可以在容器内检查订阅者使用的环境。
 
 ```bash
 (
     set -e
     source /opt/ros/humble/setup.bash
-    venv="${GRIMLOCK_SUBSCRIBER_VENV:-/opt/grimlock/.venv}"
+    venv="${MOS550W_SUBSCRIBER_VENV:-/opt/moss550w/.venv}"
     source "$venv/bin/activate"
     echo "$VIRTUAL_ENV"
     python -c 'import sys, rclpy, numpy; print(sys.executable, numpy.__file__)'
 )
 ```
 
-`/usr/bin/colcon` 的首行指定了系统 Python，直接执行它会沿用该解释器。订阅者激活环境后用 `python /usr/bin/colcon build ...` 构建，运行时用 `python` 执行已安装的节点入口。两处的 `python` 都由激活后的 `PATH` 解析。若使用独立环境，在构建和启动前设置 `GRIMLOCK_SUBSCRIBER_VENV`，并确保该环境能访问系统的 ROS 2 和 colcon 依赖。
+`/usr/bin/colcon` 的首行指定了系统 Python，直接执行它会沿用该解释器。订阅者激活环境后用 `python /usr/bin/colcon build ...` 构建，此时 `python` 由激活后的 `PATH` 解析；运行时则直接用 `$venv/bin/python` 执行已安装的节点入口，不依赖 `PATH`。若使用独立环境，在构建和启动前设置 `MOS550W_SUBSCRIBER_VENV`，并确保该环境能访问系统的 ROS 2 和 colcon 依赖。
 
 ## 原生部署
 

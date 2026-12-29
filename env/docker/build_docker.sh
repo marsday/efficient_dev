@@ -4,7 +4,7 @@ set -eo pipefail
 # 脚本所在目录, 所有 dockerfile 都放在这里
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-IMAGE_BASE="grimlock_ros2_dev"
+IMAGE_BASE="moss550w_ros2_dev"
 IMAGE_VERSIONS=()
 
 # -h 请求: 由 main() 解析 -h 后置为 true, 调用方(如 start_docker.sh)据此跳过后续流程
@@ -63,7 +63,7 @@ build_image() {
     else
         build_args+=(--build-arg "USE_CN_MIRROR=${use_cn_mirror}")
         if [ "${use_cn_mirror}" = "true" ]; then
-            local base_image="${GRIMLOCK_CN_BASE_IMAGE:-m.daocloud.io/docker.io/library/ubuntu:22.04}"
+            local base_image="${MOS550W_CN_BASE_IMAGE:-m.daocloud.io/docker.io/library/ubuntu:22.04}"
             build_args+=(--build-arg "BASE_IMAGE=${base_image}")
             echo "Using base image ${base_image}"
         fi
@@ -98,7 +98,7 @@ usage() {
 自动扫描同目录的 dockerfile_<数字.数字>，按十进制数值从小到大构建。
 
   -c        通过 DaoCloud 拉取 Ubuntu 基础镜像，Ubuntu apt、ROS 和 pip 使用清华源
-            可用 GRIMLOCK_CN_BASE_IMAGE 指定完整的国内基础镜像名（含标签）
+            可用 MOS550W_CN_BASE_IMAGE 指定完整的国内基础镜像名（含标签）
             不带 -c 时使用 Dockerfile 默认基础镜像和官方源
   -h        显示本帮助并退出
 EOF

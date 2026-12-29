@@ -1,6 +1,6 @@
-# Grimlock ROS 2 工作区
+# moss550w ROS 2 工作区
 
-开发环境为 Ubuntu 22.04、ROS 2 Humble 和 colcon。宿主机在仓库根目录执行 `bash env/docker/start_docker.sh -c`，使用官方源时省略 `-c`。脚本将整个仓库挂到 `/HomeInDocker`，工作区容器名以 `_ws` 结尾。原来只挂载 `env/` 的容器会保留。
+开发环境为 Ubuntu 22.04、ROS 2 Humble 和 colcon。宿主机在仓库根目录执行 `bash env/docker/start_docker.sh -c`，使用官方源时省略 `-c`。脚本将整个仓库挂到 `/HomeInDocker`，容器名为 `<用户名>_moss550w_dev_<镜像版本>`。
 
 ## 构建、运行和停止
 
@@ -11,7 +11,7 @@ cd /HomeInDocker
 ./scripts/build.sh
 ./scripts/run.sh
 # 等几秒后查看结果
-tail -n 10 log/nodes/grimlock_subscriber.log
+tail -n 10 log/nodes/mos550_subscriber.log
 ./scripts/kill.sh
 ```
 
@@ -21,11 +21,11 @@ tail -n 10 log/nodes/grimlock_subscriber.log
 
 | 包 | 作用 |
 | --- | --- |
-| `grimlock_common_cpp` | 提供动态库 `libgrimlock_common_cpp.so` 和 `sub(a, b)` |
-| `grimlock_common_py` | 提供 `from grimlock_common_py import multi` |
-| `grimlock_interfaces` | 用 `rosidl` 生成 `Difference.msg` 的语言绑定和类型支持库。添加 `.srv` 或 `.action` 时在包内 `CMakeLists.txt` 登记 |
-| `grimlock_publisher` | 每秒调用 `sub(计数值, 1)`，通过 `/difference` 发布 `float64 value` |
-| `grimlock_subscriber` | 调用 `multi(value, 2)`，用 NumPy 计算最近五个乘积的均值 |
+| `mos550_common_cpp` | 提供动态库 `libmos550_common_cpp.so` 和 `sub(a, b)` |
+| `mos550_common_py` | 提供 `from mos550_common_py import multi` |
+| `mos550_interfaces` | 用 `rosidl` 生成 `Difference.msg` 的语言绑定和类型支持库。添加 `.srv` 或 `.action` 时在包内 `CMakeLists.txt` 登记 |
+| `mos550_publisher` | 每秒调用 `sub(计数值, 1)`，通过 `/difference` 发布 `float64 value` |
+| `mos550_subscriber` | 调用 `multi(value, 2)`，用 NumPy 计算最近五个乘积的均值 |
 
 例如依次收到 `0, 1, 2, 3, 4` 时，订阅者最后一条日志包含 `received=4.0 product=8.0 mean=4.0`。启动日志会显示实际导入的 NumPy 路径。
 
@@ -34,30 +34,70 @@ tail -n 10 log/nodes/grimlock_subscriber.log
 根构建脚本按 `package.xml` 的依赖顺序调用各包的 `scripts/build.sh`。单独运行一个包的构建脚本时，colcon 会一并构建它在工作区中的依赖。新增 `src/<包名>/` 下的可执行包时，在包内提供 `scripts/run.sh` 和 `scripts/kill.sh` 即可，根脚本会自动发现它们。
 
 ```bash
-./src/grimlock_subscriber/scripts/build.sh
-./src/grimlock_subscriber/scripts/run.sh
-./src/grimlock_subscriber/scripts/kill.sh
+./src/mos550_subscriber/scripts/build.sh
+./src/mos550_subscriber/scripts/run.sh
+./src/mos550_subscriber/scripts/kill.sh
 ```
 
-订阅者的 `build.sh` 和 `run.sh` 都会在各自的 Bash 进程中执行 `source "$venv/bin/activate"`，默认激活 `/opt/grimlock/.venv`。订阅者及其子进程会继承激活后的 `PATH` 和 `VIRTUAL_ENV`，当前终端不受影响。
+订阅者的 `build.sh` 会 `source "$venv/bin/activate"`：构建只在容器里做，那边 venv 位置固定，需要借它拿到 pip。`run.sh` 不激活环境，而是直接指定 `$venv/bin/python` 执行节点入口，所以 venv 被整体挪到别处之后仍然能跑。两者都在各自的 Bash 进程里，当前终端不受影响。
 
-根脚本逐包构建时，`grimlock_common_py` 仍使用系统 Python。单独运行订阅者的 `build.sh` 时，`colcon` 会通过 `--packages-up-to` 在订阅者的环境中一并构建工作区内的依赖。
+venv 的位置按 `scripts/lib/venv.sh` 里的顺序探测，第一个 `bin/python` 存在的就用：环境变量 `MOS550W_VENV`（或 `MOS550W_SUBSCRIBER_VENV`）显式指定 → `<工作区>/.venv` → `/opt/moss550w/.venv`。
 
-若要给订阅者单独指定环境，在构建和启动前将 `GRIMLOCK_SUBSCRIBER_VENV` 设为该 venv 的绝对路径。该环境需要能导入 `colcon` 所需的模块、ROS 2 Python 模块和 NumPy。切换环境后，先停止已运行的订阅者，再重新构建和启动。
+根脚本逐包构建时，`mos550_common_py` 仍使用系统 Python。单独运行订阅者的 `build.sh` 时，`colcon` 会通过 `--packages-up-to` 在订阅者的环境中一并构建工作区内的依赖。
 
-构建脚本读取当前 Linux 环境的 `uname -m`。在 `aarch64`、`arm64` 和其他 ARM 平台传入 `-DGRIMLOCK_ARM:BOOL=ON`，在 x86_64 上传入 `OFF`。该参数用于原生构建。部署到 Jetson 时，请在目标架构上重新构建，并为不同架构保留独立的 `build/` 和 `install/` 目录。
+若要给订阅者单独指定环境，在构建和启动前将 `MOS550W_SUBSCRIBER_VENV` 设为该 venv 的绝对路径。该环境需要能导入 `colcon` 所需的模块、ROS 2 Python 模块和 NumPy。切换环境后，先停止已运行的订阅者，再重新构建和启动。
+
+构建脚本默认读取当前 Linux 环境的 `uname -m`：`aarch64`、`arm64` 和其他 ARM 平台传 `-DMOS550W_ARM:BOOL=ON`，x86_64 传 `OFF`。要强制指定就加 `-a`（或 `--arm=OFF`），它会覆盖自动判断。
+
+编译类型默认是 `Debug`。加 `-r` 改用 `RelWithDebInfo`，即开了优化但保留调试信息，适合发布。两个参数可以叠加：
+
+```bash
+./scripts/build.sh -a -r      # 强制 ARM=ON + release 带调试信息
+```
+
+`MOS550W_ARM` 目前只是个编译期宏，落到代码上就是 `mos550_publisher` 启动时打印的那行 `MOS550W_ARM=1`；它不改变目标架构，也不改变代码走哪条分支。部署到 Jetson 时仍要在目标架构上重新构建，并为不同架构保留独立的 `build/` 和 `install/` 目录。
 
 ## 构建选项和测试
 
 ```bash
-./scripts/build.sh --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo
+./scripts/build.sh -r                                 # 等价于 -DCMAKE_BUILD_TYPE=RelWithDebInfo
+./scripts/build.sh --symlink-install                  # 其它 colcon 参数照旧透传
+./scripts/build.sh --symlink-install --cmake-args -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 (
     set -e
     source install/setup.bash
-    source "${GRIMLOCK_SUBSCRIBER_VENV:-/opt/grimlock/.venv}/bin/activate"
+    source "${MOS550W_SUBSCRIBER_VENV:-/opt/moss550w/.venv}/bin/activate"
     python /usr/bin/colcon test --base-paths src --return-code-on-test-failure
     colcon test-result --verbose
 )
 ```
 
 默认使用 colcon 的分包安装布局。如选择 `--merge-install`，请在干净的工作区使用，并在构建和测试时都传入该参数。
+
+## CI
+
+仓库根的 `.gitlab-ci.yml` 把编译和发布分成两条：`build` 先用仓库自己的 `env/docker/start_docker.sh` 备好镜像和容器，再进容器跑 `scripts/build.sh`，产物 `install/` 存成 artifacts；`deploy` 拿这份 artifacts 调 `scripts/deploy.sh`。
+
+编译那步实际做的是：
+
+```bash
+MOS550W_NO_ENTER=true bash env/docker/start_docker.sh -c     # 建镜像 + 建/起容器，不进入
+docker exec -u max -w /HomeInDocker <容器> bash -c "bash ./scripts/build.sh -a"
+```
+
+`MOS550W_NO_ENTER=true` 不能省：`start_docker.sh` 结尾会 `docker exec -it` 进容器，CI 里没有终端，会报 `the input device is not a TTY` 并卡在那里。容器挂载的 `/HomeInDocker` 就是这次 CI 的工作目录，所以编译产物直接落在 runner 的文件系统上，artifacts 才收得到。
+
+| 变量 | 默认 | 作用 |
+| --- | --- | --- |
+| `BUILD_ARGS` | `-a` | 传给 `scripts/build.sh`。`-a` 就是强制 ARM=ON + Debug，改成 `-a -r` 即 release |
+| `MOS_TARGET` | 空 | 空表示部署 runner 所在本机；填 `max@192.168.1.100:2222` 则走 ssh 部署到远程 |
+| `MOS_SUDO_PASS` | `nvidia` | 目标机上 sudo 的密码，后续建议改成 CI/CD 变量里的 Masked 值 |
+| `MOS_RECREATE_CONTAINER` | `false` | 设成 `true` 会先删掉旧容器再重建，`dockerfile_0.0x` 改过时用 |
+
+只需要一个 shell 执行器 runner（标签 `moss550w-shell`）：
+
+- **以 max 身份运行**：`gitlab-runner install --user max --working-directory /home/max/gitlab-runner`。换成默认的 `gitlab-runner` 账户，容器内的用户映射和 `$HOME/moss550w` 都会落到那个账户下，max 反而看不见也起不了节点。
+- max 要在 `docker` 组里，编译阶段要 `docker build` / `docker run` / `docker exec`。
+- 装好 `ansible-core` 和 `rsync`，发布阶段用。
+
+部署部分的细节见 [env/ansible/README.md](env/ansible/README.md)。

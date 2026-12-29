@@ -1,0 +1,24 @@
+---
+# ===== 目标机上的路径约定 =====
+# 部署内容（install、scripts、.venv）都放在目标账户家目录下的这一个目录里，
+# venv 也在其中，所以整份部署只有一个根（镜像里对应的是 /opt/moss550w）。
+mos_home: "{{ ansible_env.HOME }}/moss550w"
+venv_dir: "{{ mos_home }}/.venv"
+
+# MOS 下所有文件的属主，默认取执行 ansible 的那个账户。
+# 如果以 root 身份跑（例如 wsl -u root -- ansible-playbook ...），
+# 必须用 -e mos_owner=max 覆盖，否则 MOS 会全部归 root，之后普通账户起不来节点。
+mos_owner: "{{ ansible_user_id }}"
+
+# ===== 仓库内路径（playbook 位于 env/ansible/）=====
+repo_root: "{{ playbook_dir }}/../.."
+deps_dir: "{{ playbook_dir }}/../deps"
+
+# 清单文件名集中放在这里，将来 env/deps 升到 0.03 只需要改这两行。
+apt_list: "{{ deps_dir }}/apt_0.02.txt"
+venv_requirements: "{{ deps_dir }}/venv_0.02.txt"
+
+# ===== ROS 2 =====
+# 目标机默认已经装好 ROS 2（和当前这台宿主一样），这里只用于写 .bashrc 的 source 行。
+# apt 源、pip 源、locale 也都在目标机的基础环境里准备好，这个 playbook 不管。
+ros_distro: humble
