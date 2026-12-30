@@ -1,4 +1,12 @@
 #!/usr/bin/env bash
+# 本文件会被 build 复制到 install/mos550_publisher/scripts/，那边的副本不要直接改。
 set -eo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/lib/node.sh"
+self_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# 源码里本文件在 src/<包>/scripts，构建后副本在 install/<包>/scripts，
+# 两处离 lib 的层数不一样，哪个在就用哪个。
+for lib in "$self_dir/../../../scripts/lib" "$self_dir/../../scripts/lib"; do
+    [[ -f "$lib/node.sh" ]] && break
+done
+source "$lib/node.sh"
+
 start_node mos550_publisher publisher

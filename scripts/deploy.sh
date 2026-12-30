@@ -46,7 +46,7 @@ usage() {
                             也可以改用环境变量 MOS_SUDO_PASS / MOS_SUDO_PASS_FILE
 
 其余选项原样交给 ansible-playbook，常用的几个：
-  --tags runtime            只部署运行环境（建 venv、同步 install/、放 scripts/），不要 root
+  --tags runtime            只部署运行环境（建 venv、同步 install/，启停脚本在 install/ 里），不要 root
   --tags system             只装系统包（要 root）
   --check --diff            试跑，只报会改哪些东西，不动真实文件
   -e key=value              覆盖变量，例如 -e mos_owner=max
@@ -191,7 +191,7 @@ say "rsync    $(rsync --version 2>/dev/null | awk 'NR==1')"
 # play 2 第一个硬检查就是它，提前报错能少等一轮。
 [[ -f "$repo_root/install/setup.bash" ]] \
     || die "install/ 还没构建。先在容器里执行 ./scripts/build.sh"
-pkg_count=$(find "$repo_root/install" -maxdepth 1 -mindepth 1 -type d ! -name '.*' | wc -l)
+pkg_count=$(find "$repo_root/install" -maxdepth 1 -mindepth 1 -type d ! -name '.*' ! -name 'scripts' | wc -l)
 say "install  已构建（${pkg_count} 个包目录）"
 
 [[ -f "$ansible_dir/deploy_runtime.yml" ]] || die "找不到 $ansible_dir/deploy_runtime.yml"

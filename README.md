@@ -15,9 +15,11 @@ tail -n 10 log/nodes/mos550_subscriber.log
 ./scripts/kill.sh
 ```
 
-根目录的 `scripts/run.sh` 和 `scripts/kill.sh` 分别遍历 `src/*/scripts/run.sh` 和 `src/*/scripts/kill.sh`。缺少对应脚本的包会自动跳过，包之间没有指定的启停顺序。某个脚本失败时，根脚本会报告路径，继续执行其余脚本，最后返回非零退出码。启动失败时，已启动的节点会继续运行。
+根目录的 `scripts/run.sh` 和 `scripts/kill.sh` 按顺序遍历 `install/*/scripts/run.sh`（`kill.sh` 同理）。这两个位置是构建时复制进去的：根入口从 `scripts/` 复制到 `install/scripts/`（连同 `lib/`），各包的入口从 `src/<包>/scripts/` 复制到 `install/<包>/scripts/`。所以源码树和部署目录走的是同一套逻辑，只搬 `install/` 到目标机就能启停。缺少对应脚本的包会自动跳过，包之间没有指定的启停顺序。某个脚本失败时，根脚本会报告路径，继续执行其余脚本，最后返回非零退出码。启动失败时，已启动的节点会继续运行。
 
-两个示例节点在后台运行，重复启动时会跳过已运行的节点。停止脚本向当前用户在这个工作区启动的节点发送 SIGTERM。请用同一用户在同一容器内执行启停。每次新启动会覆盖该节点的 `log/nodes/<包名>.log`。
+一个包要起几个可执行程序，就在它自己的 `scripts/run.sh` 里写几次 `start_node <包名> <可执行文件名> [...]`。每个 `<包名>.<可执行名>` 各有一套 PID 文件、锁和日志，同一个包里放多个节点不会互相覆盖状态或互相挡着起不来。
+
+两个示例节点在后台运行，重复启动时会跳过已运行的节点。停止脚本向当前用户在这个工作区启动的节点发送 SIGTERM。请用同一用户在同一容器内执行启停。每次新启动会覆盖该节点的 `log/nodes/<包名>.<可执行名>.log`。
 
 | 包 | 作用 |
 | --- | --- |
@@ -31,7 +33,7 @@ tail -n 10 log/nodes/mos550_subscriber.log
 
 ## 单包开发
 
-根构建脚本按 `package.xml` 的依赖顺序调用各包的 `scripts/build.sh`。单独运行一个包的构建脚本时，colcon 会一并构建它在工作区中的依赖。新增 `src/<包名>/` 下的可执行包时，在包内提供 `scripts/run.sh` 和 `scripts/kill.sh` 即可，根脚本会自动发现它们。
+根构建脚本按 `package.xml` 的依赖顺序调用各包的 `scripts/build.sh`。每个包在自己的 `build.sh` 末尾用 `install_package_scripts <包名> run.sh kill.sh` 声明"这个包的哪些脚本要跟着产物走"，它们会被复制到 `install/<包>/scripts/`；声明之外的旧副本会被清掉，所以换脚本名之后不用手工收拾。单独运行一个包的构建脚本时，colcon 会一并构建它在工作区中的依赖。新增 `src/<包名>/` 下的可执行包时，在包内提供 `scripts/run.sh`、`scripts/kill.sh`，并在 `build.sh` 里补上那行声明即可；纯库或纯接口包不用声明，`install` 下也就不会出现 `scripts/`。
 
 ```bash
 ./src/mos550_subscriber/scripts/build.sh
@@ -53,6 +55,19 @@ venv 的位置按 `scripts/lib/venv.sh` 里的顺序探测，第一个 `bin/pyth
 
 ```bash
 ./scripts/build.sh -a -r      # 强制 ARM=ON + release 带调试信息
+```
+
+改过 `CMakeLists.txt` 想从零重编，先清一次再编。`--clean` 只删 `build/` 和 `install/`，不编译，也不传给 colcon。`log/` 不会被清，节点运行记录还在。
+
+```bash
+./scripts/build.sh --clean              # 只清理
+./scripts/build.sh --clean && ./scripts/build.sh -a -r   # 清干净再按 ARM + release 编
+```
+
+如果只是改了 CMake 配置、想保留大部分编译产物，用 colcon 自带的 `--cmake-clean-cache`，不用先删目录：
+
+```bash
+./scripts/build.sh --cmake-clean-cache
 ```
 
 `MOS550W_ARM` 目前只是个编译期宏，落到代码上就是 `mos550_publisher` 启动时打印的那行 `MOS550W_ARM=1`；它不改变目标架构，也不改变代码走哪条分支。部署到 Jetson 时仍要在目标架构上重新构建，并为不同架构保留独立的 `build/` 和 `install/` 目录。

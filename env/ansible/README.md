@@ -206,32 +206,39 @@ ARM 机器上请在目标机本地重建 venv（playbook 就是这么做的）�
 
 ```
 $HOME/moss550w/
-├── install/              仓库 install/ 的镜像（rsync --delete 保持同步）
-├── scripts/
-│   ├── run.sh            启动：扫描 install 里的入口
-│   ├── kill.sh           停止：按包名去重后逐个停
-│   └── lib/
-│       ├── node.sh       进程管理（PID 文件、flock、启动时间校验）
-│       └── venv.sh       按顺序找 venv
-├── .venv/                venv_0.02.txt 建的虚拟环境
-└── log/nodes/            每个包一份日志
+├── install/                   仓库 install/ 的镜像（rsync --delete 保持同步）
+│   ├── scripts/               构建时复制进来的根入口
+│   │   ├── run.sh             启动：遍历各包自己的 scripts/run.sh
+│   │   ├── kill.sh            停止：遍历各包自己的 scripts/kill.sh
+│   │   └── lib/
+│   │       ├── paths.sh       往上找工作区根（源码树和 install 里都能认）
+│   │       ├── node.sh        进程管理（启动时间校验、按 包/可执行 隔离 PID）
+│   │       └── venv.sh        按顺序找 venv
+│   ├── mos550_publisher/
+│   │   ├── lib/ share/        colcon 产物
+│   │   └── scripts/           该包自己的 run.sh、kill.sh
+│   └── mos550_subscriber/     同上
+├── .venv/                     venv_0.02.txt 建的虚拟环境
+└── log/nodes/                 每个 <包>.<可执行> 一份日志
 ```
+
+启停入口在 `install/scripts/` 下，跟着产物走，所以部署只需要搬 `install/` 一个目录；
+一个包想加节点，改它自己的 `install/<包>/scripts/run.sh` 即可，根入口不用动。
 
 启动和停止：
 
 ```bash
-$HOME/moss550w/scripts/run.sh
-$HOME/moss550w/scripts/kill.sh
+$HOME/moss550w/install/scripts/run.sh
+$HOME/moss550w/install/scripts/kill.sh
 ```
 
 ## 反复部署：原地覆盖
 
 每次跑 `runtime` 都往同一个 `$HOME/moss550w` 写，不保留历史副本：
 
-1. 如果 `scripts/kill.sh` 已经存在，先跑一次停掉还在跑的节点，避免覆盖 `.so` 时旧进程还在用旧库。
-2. `install/` 用 `rsync -a --delete` 同步：只传改动的文件，仓库里已经没有的包目录会被删掉。
-3. `scripts/` 用 `copy` 覆盖，内容没变就不动。
-4. `.venv` 用 `creates` 判断，已经存在就跳过创建，接着按清单升级依赖。
+1. 如果 `install/scripts/kill.sh` 已经存在，先跑一次停掉还在跑的节点，避免覆盖 `.so` 时旧进程还在用旧库。
+2. `install/` 用 `rsync -a --delete` 同步：只传改动的文件，仓库里已经没有的包目录会被删掉。启停脚本也在 `install/` 里，一并更新。
+3. `.venv` 用 `creates` 判断，已经存在就跳过创建，接着按清单升级依赖。
 
 想留旧版本的话，部署前手工改名：
 
@@ -250,26 +257,30 @@ mv $HOME/moss550w $HOME/moss550w.bak.$(date +%Y%m%d%H%M%S)
 | apt 包 | `state=present` |
 | venv | `creates: {{ venv_dir }}/bin/python`，已存在就跳过 |
 | venv 依赖 | `pip` 模块逐包比对，满足就不动 |
-| `install/` | `rsync -a --delete --itemize-changes`，只传差异并清掉旧包 |
-| `scripts/` | `copy` 比对 checksum |
+| `install/` | `rsync -a --delete --itemize-changes`，只传差异并清掉旧包；启停脚本在其中一并更新 |
 | `.bashrc` | `lineinfile`，同一行只写一次 |
 
 ## venv 怎么找
 
-`scripts/lib/venv.sh` 提供 `resolve_moss550w_venv`，按顺序试，第一个 `bin/python` 存在的就用：
+`install/scripts/lib/venv.sh` 提供 `resolve_moss550w_venv`，按顺序试，第一个 `bin/python` 存在的就用：
 
 1. `MOS550W_VENV`（或 `MOS550W_SUBSCRIBER_VENV`）显式指定
-2. `<工作区>/.venv` —— 部署环境，install、scripts、.venv 在同一层
+2. `<工作区>/.venv` —— 部署环境，install 和 .venv 在同一层
 3. `/opt/moss550w/.venv` —— docker 镜像里
 
 "工作区相对位置"排在 `/opt` 前面，所以同一份脚本在部署目录和容器里都能用，
 不用改代码也不用判断当前是哪种环境。
 
+工作区根由 `install/scripts/lib/paths.sh` 的 `resolve_ws_root` 往上找出来：
+哪个目录下面有 `install/setup.bash`，那个目录就是根。源码树里从 `scripts/lib` 往上找到仓库根，
+部署目录里从 `install/scripts/lib` 往上找到 `$HOME/moss550w`，两边都不用改路径。
+
 ## 和 docker 版的关系
 
 `env/docker/` 和这套 Ansible 是两条并行的路，共用同一份 `env/deps` 清单：
 
-- docker：开发用，`install/` 和源码都在仓库里，`scripts/run.sh` 走 `src/*/scripts/run.sh` 分支。
-- ansible：部署用，只搬 `install/` 产物，同一个 `scripts/run.sh` 走 `install/*/lib/*/*` 分支。
+- docker：开发用，整个仓库挂在 `/HomeInDocker`，改完源码直接 `scripts/build.sh` 再 `scripts/run.sh`。
+- ansible：部署用，只搬构建好的 `install/`（里面已经带上了启停脚本）。
 
-`scripts/run.sh` 有没有 `src/` 来判断走哪条分支，所以一份脚本两处通用，不再需要模板。
+两边跑的根入口是同一份 `scripts/run.sh`：它遍历 `install/*/scripts/run.sh`，
+源码树里的 `install/` 和部署目录里的 `install/` 结构完全一样，所以不需要再区分环境，也没有模板。

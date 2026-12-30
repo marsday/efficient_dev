@@ -4,8 +4,11 @@
 # 只把仓库里已经构建好的产物搬到目标机并补齐依赖，不在目标机上编译。
 # 编译仍然在开发机/容器里做，这里只解决"换台机器也能跑"。
 #
-# 重复部署直接覆盖同一份目录：install 用 rsync --delete 同步，scripts 用 copy
-# 覆盖，.venv 已存在就沿用。不保留历史副本。
+# 重复部署直接覆盖同一份目录：install 用 rsync --delete 同步，.venv 已存在就沿用。
+# 不保留历史副本。
+#
+# 启停入口跟着产物一起走：install/scripts/{run,kill}.sh 是构建时复制进去的，
+# install/<包>/scripts/{run,kill}.sh 是各包自己那份，所以这里只搬 install/ 一个目录。
 
 # ============================================================
 # Play 1：系统包
@@ -52,10 +55,10 @@
 
 # ============================================================
 # Play 2：运行环境
-#   install / scripts / .venv 都放在 {{ mos_home }} 这一层
+#   install / .venv 都放在 {{ mos_home }} 这一层
 #   不需要 root
 # ============================================================
-- name: 运行环境（install + scripts + venv）
+- name: 运行环境（install + venv）
   hosts: mos_runtime
   become: false
   gather_facts: true
@@ -88,14 +91,15 @@
       failed_when: not source_install.stat.exists
 
     # 覆盖 .so 时如果节点还在跑，会出现新旧库混用。
+    # 上一版部署的 kill 入口也在 install/scripts 下，路径一致，换包也不用改这里。
     - name: 看当前部署有没有启动脚本
       ansible.builtin.stat:
-        path: "{{ mos_home }}/scripts/kill.sh"
+        path: "{{ mos_home }}/install/scripts/kill.sh"
       register: current_kill
 
     - name: 停掉当前部署还在跑的节点
       ansible.builtin.command:
-        cmd: "{{ mos_home }}/scripts/kill.sh"
+        cmd: "{{ mos_home }}/install/scripts/kill.sh"
         chdir: "{{ mos_home }}"
       when: current_kill.stat.exists
       changed_when: false
@@ -111,8 +115,6 @@
         mode: "0755"
       loop:
         - "{{ mos_home }}"
-        - "{{ mos_home }}/scripts"
-        - "{{ mos_home }}/scripts/lib"
         - "{{ mos_home }}/log/nodes"
 
     # --system-site-packages 与镜像里的建法一致，让 venv 能看见 apt 装的 rclpy 等。
@@ -138,29 +140,6 @@
           {{ repo_root }}/install/ {{ mos_home }}/install/
       register: rsync_install
       changed_when: rsync_install.stdout != ''
-
-    - name: 部署启动与停止脚本
-      ansible.builtin.copy:
-        src: "{{ repo_root }}/scripts/{{ item }}"
-        dest: "{{ mos_home }}/scripts/{{ item }}"
-        mode: "0755"
-        owner: "{{ mos_owner }}"
-        group: "{{ mos_owner }}"
-      loop:
-        - run.sh
-        - kill.sh
-
-    # 工作区层级与仓库一致（scripts/lib 往上是根），所以 node.sh 不需要改路径。
-    - name: 部署脚本依赖的库
-      ansible.builtin.copy:
-        src: "{{ repo_root }}/scripts/lib/{{ item }}"
-        dest: "{{ mos_home }}/scripts/lib/{{ item }}"
-        mode: "0644"
-        owner: "{{ mos_owner }}"
-        group: "{{ mos_owner }}"
-      loop:
-        - node.sh
-        - venv.sh
 
     # 产物是在 /opt/moss550w/.venv 那个镜像里构建的，四处残留了容器路径：
     # local_setup.* 里的 _colcon_python_executable，以及 subscriber 脚本的 shebang。
@@ -204,5 +183,5 @@
           - "venv     : {{ venv_dir }}  numpy/mypy = {{ venv_check.stdout }}"
           - "启动入口 : {{ entry_list.stdout_lines | length }} 个"
           - "{{ entry_list.stdout_lines | join('\n') }}"
-          - "启动 {{ mos_home }}/scripts/run.sh，停止 {{ mos_home }}/scripts/kill.sh"
+          - "启动 {{ mos_home }}/install/scripts/run.sh，停止 {{ mos_home }}/install/scripts/kill.sh"
           - "重复部署会原地覆盖这一份，不保留历史副本"
